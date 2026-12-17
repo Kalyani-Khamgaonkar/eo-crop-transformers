@@ -1,0 +1,38 @@
+# APT entropy with mean per-band entropy and six temporal groups, 20% of fold I, 1 seed, 200 epochs.
+# Same settings as flex_20pct / apt_20pct, only the entropy score changes.
+# Reused runs (already trained, same settings, no rerun):
+#   E1 fixed 4 x 4                      -> flex_20pct: fixed_2d_p4_20pct
+#   E0 APT pooled, all dates (old)      -> apt_20pct:  apt_b2144_20pct
+# New runs below. Replace every TODO with the [tau4, tau8] printed by:  sbatch slurm/apt_taus.sh
+# (budget 2144 tokens per sample, taus from the fold I TRAIN split only).
+# A TODO left in place stops the run with an error, so nothing trains on a wrong threshold.
+name: apt_tgroup_20pct
+
+base:
+  model.tokenizer: patch2d
+  model.tubelet_t: 1
+  model.patch_size: 2
+  model.attention: joint
+  model.pe_mode: add
+  model.spatial_pe: sinusoidal
+  model.temporal_enc: doy_sin
+  model.apt_tgroups: 6
+  model.apt_tgroup_mode: season
+  model.dropout: 1.0e-01
+  model.drop_path: 1.0e-01
+  train.optimizer: sgd
+  train.lr: 1.0e-01
+  train.weight_decay: 5.0e-04
+  train.augment: flip_date
+  train.label_smoothing: 0.0e+00
+  train.loss: weighted_ce
+  train.epochs: 200
+  train.seed: 42
+  data.subset_fraction: 2.0e-01
+  data.fold_run: I
+  data.num_workers: 6
+
+runs:
+  - {id: E2_pooled_g6mean_20pct,  model.apt_spectral: pooled,  model.apt_tagg: mean, model.apt_tau: [TODO, TODO]}
+  - {id: E3_perband_g6mean_20pct, model.apt_spectral: perband, model.apt_tagg: mean, model.apt_tau: [TODO, TODO]}
+  - {id: E4_perband_g6max_20pct,  model.apt_spectral: perband, model.apt_tagg: max,  model.apt_tau: [TODO, TODO]}

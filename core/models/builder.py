@@ -150,6 +150,12 @@ class SITSTransformer(nn.Module):
             assert d["img_size"] % (p * 2 ** len(self.apt_tau)) == 0, "apt: largest patch must divide img_size"
             from core.models.apt import APTEmbed
             self.tokenizer = APTEmbed(d["bands"], dim, p, len(self.apt_tau))
+            # entropy score: spectral pooled | perband; tgroups 0 = all dates; tagg mean | max over groups
+            self.apt_spectral = m.get("apt_spectral") or "pooled"
+            self.apt_tgroups = int(m.get("apt_tgroups") or 0)
+            self.apt_tgroup_mode = m.get("apt_tgroup_mode") or "season"
+            self.apt_tagg = m.get("apt_tagg") or "mean"
+            self.apt_debug = None                                            # set to {} to keep token bookkeeping
             self.tokenizer.apply(_init_weights)
             for z in self.tokenizer.zero:                                    # keep ZeroMLP at zero after init
                 nn.init.zeros_(z.weight)
@@ -186,9 +192,13 @@ class SITSTransformer(nn.Module):
         return self.head(weighted_pool(x, loc, w, n))
 
     def _forward_apt(self, img: torch.Tensor, doy: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
-        from core.models.apt import expand, pool_pe, quadtree
+        from core.models.apt import expand, pool_pe, quadtree, region_score
         L, p0 = len(self.apt_tau), self.tokenizer.p0
-        sel = quadtree(img, mask, p0, self.apt_tau)                      # per level (B, g_l, g_l)
+        score = None
+        if self.apt_spectral != "pooled" or self.apt_tgroups > 1:
+            score = lambda s: region_score(img, mask, doy, s, self.apt_spectral, self.apt_tgroups,
+                                           self.apt_tgroup_mode, self.apt_tagg)
+        sel = quadtree(img, mask, p0, self.apt_tau, score)               # per level (B, g_l, g_l)
         emb = self.tokenizer(img)                                        # per level (B, T, g_l, g_l, D)
         pes = pool_pe(self.spatial_pe(), self.gh, self.gw, L)
         b, t = mask.shape
@@ -229,6 +239,8 @@ class SITSTransformer(nn.Module):
         x = tok.reshape(b, t * n_tot, dim).gather(1, order[..., None].expand(b, Lk, dim))
         key_mask = torch.arange(Lk, device=img.device)[None] < n_keep[:, None]
         self.apt_tokens = n_keep.float().mean().detach()                 # tokens per sample actually used
+        if self.apt_debug is not None:                                   # for scripts/apt_group_viz.py
+            self.apt_debug.update(sel=sel, order=order, n_keep=n_keep, n_tot=n_tot, sizes=sizes, t=t)
         x = self.encoder(x, key_mask, None)
         full = torch.zeros(b, t * n_tot, dim, device=x.device, dtype=x.dtype)
         full.scatter_(1, order[..., None].expand(b, Lk, dim), x)

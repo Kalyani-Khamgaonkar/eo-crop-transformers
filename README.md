@@ -136,3 +136,27 @@ dashboard http://hpc-status.ewi.utwente.nl/slurm/
 
 
 
+
+## APT entropy with temporal groups (Dec 2026)
+
+Entropy score for the APT quadtree, per sample, one layout reused on every date:
+
+```
+bin       k = floor((clip(z, -3, 3) + 3) / 6 * 32)                  z = band normalised with train stats
+per band  H_{t,b}(P) = - sum_k p_{t,b,k} log2 p_{t,b,k}             p = share of the s*s pixels of P in bin k
+bands     H_t(P)     = (1/10) sum_b H_{t,b}(P)                      (apt_spectral: perband)
+group     H_g(P)     = (1/n_g) sum_{t in D_g} H_t(P)                D_g = real dates in window g, n_g = |D_g|
+combine   H(P)       = mean_g H_g(P)  or  max_g H_g(P)              non-empty groups only (apt_tagg)
+split     8 px kept if H < tau8, else its four 4 px regions are scored from their own 16 pixels,
+          4 px kept if H < tau4, else four 2 px tokens (2 px is the finest size, never scored)
+```
+Groups (`apt_tgroup_mode: season`): 6 windows of 76 days from 1 Sep 2018 (`doy` = days since then).
+Thresholds: `scripts/apt_stats.py --budget 2144`, from the TRAIN split of the fold run only.
+
+```bash
+sbatch slurm/apt_taus.sh                                   # taus for E2, E3, E4 on fold I, 20%
+# paste the three [tau4, tau8] lines into experiments/apt_tgroup_20pct.yaml (TODO stops a run)
+N=$(python -m core.cli num_runs experiments/apt_tgroup_20pct.yaml)
+sbatch --array=0-$((N-1))%3 slurm/sweep.sh experiments/apt_tgroup_20pct.yaml
+python scripts/apt_group_viz.py --run-name <run folder> --sample 12          # one patch, per group
+```

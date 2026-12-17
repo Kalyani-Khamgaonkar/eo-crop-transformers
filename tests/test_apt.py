@@ -108,3 +108,69 @@ def test_3d_merges_space_and_time():
         apt_only(img, doy, mask)
     assert float(model.apt_tokens) < float(apt_only.apt_tokens)     # time merging removes more tokens
     assert model.rlt_len.weight.grad is not None
+
+
+# ---------------------------------------------------------------- per-band entropy + temporal groups
+from core.models.apt import aggregate, group_entropy, region_score, temporal_groups  # noqa: E402
+
+
+def _cube(b=2, t=20, c=10, seed=0):
+    g = torch.Generator().manual_seed(seed)
+    img = torch.randn(b, t, c, 24, 24, generator=g)
+    doy = torch.sort(torch.randint(0, 456, (b, t), generator=g), dim=1).values
+    mask = torch.ones(b, t, dtype=torch.bool)
+    if b > 1:
+        mask[1, 14:] = False
+    doy[~mask] = 0
+    return img, doy, mask
+
+
+def test_defaults_equal_old_pooled_entropy():
+    img, doy, mask = _cube()
+    for s in (4, 8):
+        assert torch.allclose(region_score(img, mask, doy, s), region_entropy(img, mask, s), atol=1e-5)
+
+
+def test_uniform_field_perband_zero_pooled_high():
+    img = torch.linspace(-2, 2, 10)[None, None, :, None, None].expand(1, 3, 10, 8, 8).clone()  # 10 band levels
+    mask, doy = torch.ones(1, 3, dtype=torch.bool), torch.tensor([[10, 100, 300]])
+    assert region_score(img, mask, doy, 8, "perband", 6)[0, 0, 0] == 0
+    assert region_score(img, mask, doy, 8, "pooled", 6)[0, 0, 0] > 3          # 10 peaks -> log2(10) bits
+
+
+def test_groups_skip_padding_and_empty_groups():
+    doy = torch.tensor([[5, 80, 90, 0]]); mask = torch.tensor([[True, True, True, False]])
+    g = temporal_groups(doy, mask, 6, "season")
+    assert g.tolist() == [[0, 1, 1, -1]]
+    gc = temporal_groups(doy, mask, 3, "count")
+    assert gc.tolist() == [[0, 1, 2, -1]]
+    img, _, _ = _cube(b=1, t=4)
+    Hg, Hgb, n = group_entropy(img, mask, doy, 4, "perband", 6)
+    assert n.tolist() == [[1, 2, 0, 0, 0, 0]] and Hgb.shape == (1, 6, 10, 6, 6)
+    assert torch.allclose(aggregate(Hg, n, "mean"), (Hg[:, 0] + Hg[:, 1]) / 2)   # empty groups skipped
+
+
+def test_mean_of_equal_groups_is_date_mean_and_max_is_higher():
+    img, _, _ = _cube(b=1, t=12)
+    mask = torch.ones(1, 12, dtype=torch.bool)
+    doy = torch.arange(12)[None] * 38                                          # 2 dates per season window
+    mean6 = region_score(img, mask, doy, 4, "perband", 6, how="mean")
+    all1 = region_score(img, mask, doy, 4, "perband", 0)
+    assert torch.allclose(mean6, all1, atol=1e-5)
+    assert (region_score(img, mask, doy, 4, "perband", 6, how="max") >= mean6 - 1e-6).all()
+
+
+def test_tgroup_model_runs_and_old_names_unchanged():
+    over = {**BASE, "model.apt_tau": [1.5, 1.6], "model.spatial_pe": "sinusoidal", "model.apt_spectral": "perband",
+            "model.apt_tgroups": 6, "model.apt_tagg": "max"}
+    cfg = apply_overrides(load_protocol(), over)
+    model = build_model(cfg).train()
+    img, doy, mask = _batch(cfg)
+    out = model(img, doy, mask)
+    out.mean().backward()
+    assert torch.isfinite(out).all()
+    old = apply_overrides(load_protocol(), {**BASE, "model.apt_tau": [2.25, 2.34]})
+    same = apply_overrides(load_protocol(), {**BASE, "model.apt_tau": [2.25, 2.34], "model.apt_spectral": "pooled",
+                                             "model.apt_tgroups": 0, "model.apt_tagg": "max"})
+    assert config_hash(old) == config_hash(same)
+    assert config_hash(old) != config_hash(cfg)

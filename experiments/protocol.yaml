@@ -39,6 +39,10 @@ model:
   rlt_date: start              # RLT: date of a run token, start | mid
   rlt_len_enc: learned         # RLT: run length encoding, learned | none
   apt_tau: []                  # APT-2D: entropy thresholds for 2p, 4p, ... patches (p = patch_size); [] = off
+  apt_spectral: pooled         # APT entropy: pooled (one histogram, all bands) | perband (mean of band entropies)
+  apt_tgroups: 0               # APT entropy: temporal groups; 0 = all real dates together (old behaviour)
+  apt_tgroup_mode: season      # season (equal calendar windows) | count (equal number of real dates)
+  apt_tagg: mean               # combine group maps: mean | max (over non-empty groups)
   dropout: 0.0
   drop_path: 0.0
 
@@ -83,6 +87,10 @@ tunable:
   - model.rlt_date
   - model.rlt_len_enc
   - model.apt_tau
+  - model.apt_spectral
+  - model.apt_tgroups
+  - model.apt_tgroup_mode
+  - model.apt_tagg
   - model.dropout
   - model.drop_path
   - train.epochs

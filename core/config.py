@@ -124,6 +124,14 @@ def config_hash(cfg: dict, n: int = 6) -> str:
     for k in ("flex_patch", "flex_t", "rlt_tau", "apt_tau"):   # new keys: off = absent, so old run names do not change
         if not core.get("model", {}).get(k):
             core.get("model", {}).pop(k, None)
+    apt_defaults = {"apt_spectral": "pooled", "apt_tgroups": 0, "apt_tgroup_mode": "season", "apt_tagg": "mean"}
+    mdl = core.get("model", {})
+    for k, v in apt_defaults.items():               # APT entropy options at their defaults: absent, so
+        if mdl.get(k, v) in (v, None):              # older APT run names do not change
+            mdl.pop(k, None)
+    if not mdl.get("apt_tgroups") or int(mdl.get("apt_tgroups")) <= 1:   # mode / aggregation only matter with groups
+        mdl.pop("apt_tgroup_mode", None)
+        mdl.pop("apt_tagg", None)
     if not core.get("model", {}).get("rlt_tau"):    # RLT details only matter when RLT is on
         for k in ("rlt_date", "rlt_len_enc"):
             core.get("model", {}).pop(k, None)
